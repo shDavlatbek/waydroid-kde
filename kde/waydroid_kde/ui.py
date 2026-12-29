@@ -8,7 +8,7 @@ import uuid
 
 from PyQt6.QtCore import QProcess, QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import QAction, QDesktopServices, QIcon
-from PyQt6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
                              QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QSpinBox, QToolBar,
                              QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QSizePolicy)
 
@@ -16,6 +16,8 @@ from . import devices, runner
 
 LAUNCHER = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "waydroid-kde.py")
 KIND_ICONS = {"phone": "smartphone", "tablet": "tablet", "foldable": "tablet", "desktop": "computer", "tv": "video-television"}
+WINDOW_MODE_HELP = ("Android opens apps in windows that you can move and resize, instead of full screen. "
+                    "Apps that you start from the application menu get their own window on the desktop.")
 
 
 def icon(name):
@@ -48,6 +50,8 @@ class DeviceDialog(QDialog):
         for zoom in sorted({*devices.ZOOM_LEVELS, self.device.zoom}):
             self.zoom.addItem(zoom_text(zoom), zoom)
         self.zoom.setToolTip("Size of the window. Android always renders at the full resolution.")
+        self.multi_window = QCheckBox("Open apps in windows")
+        self.multi_window.setToolTip(WINDOW_MODE_HELP)
         rotate = QPushButton(icon("object-rotate-right"), "Rotate")
         rotate.setToolTip("Swap width and height")
         rotate.clicked.connect(self.rotate)
@@ -65,6 +69,7 @@ class DeviceDialog(QDialog):
         form.addRow("Resolution:", size)
         form.addRow("Density:", self.dpi)
         form.addRow("Window zoom:", self.zoom)
+        form.addRow("Window mode:", self.multi_window)
         form.addRow("", self.summary)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -97,6 +102,7 @@ class DeviceDialog(QDialog):
         self.size_y.setValue(device.height)
         self.dpi.setValue(device.dpi)
         self.zoom.setCurrentIndex(self.zoom.findData(device.zoom))
+        self.multi_window.setChecked(device.multi_window)
 
     def apply_profile(self):
         name = self.profile.currentData()
@@ -104,6 +110,7 @@ class DeviceDialog(QDialog):
             return
         device = devices.from_profile(name)
         device.zoom = self.zoom.currentData()
+        device.multi_window = self.multi_window.isChecked()
         index = self.profile.currentIndex()
         self.show_device(device)
         self.profile.setCurrentIndex(index)
@@ -130,6 +137,7 @@ class DeviceDialog(QDialog):
         self.device.height = self.size_y.value()
         self.device.dpi = self.dpi.value()
         self.device.zoom = self.zoom.currentData()
+        self.device.multi_window = self.multi_window.isChecked()
         try:
             self.device.validate()
         except ValueError as e:
@@ -143,7 +151,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Waydroid Device Manager")
         self.setWindowIcon(icon("waydroid"))
-        self.resize(780, 440)
+        self.resize(900, 440)
         self.devices = devices.load()
         self.processes = set()
         self.state = None
@@ -169,6 +177,10 @@ class MainWindow(QMainWindow):
         self.edit_action = action("Edit…", "document-edit", self.edit, "F2")
         self.copy_action = action("Duplicate", "edit-copy", self.duplicate, "Ctrl+D")
         self.delete_action = action("Delete", "edit-delete", self.delete, "Del")
+        toolbar.addSeparator()
+        self.window_action = action("Window Mode", "window-duplicate", self.toggle_window_mode, "Ctrl+M")
+        self.window_action.setCheckable(True)
+        self.window_action.setToolTip(WINDOW_MODE_HELP)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
@@ -178,7 +190,7 @@ class MainWindow(QMainWindow):
         self.tree.setRootIsDecorated(False)
         self.tree.setAlternatingRowColors(True)
         self.tree.setIconSize(QSize(32, 32))
-        self.tree.setHeaderLabels(["Device", "Type", "Resolution", "Density", "Window", "Status"])
+        self.tree.setHeaderLabels(["Device", "Type", "Resolution", "Density", "Zoom", "Window Mode", "Status"])
         self.tree.header().setStretchLastSection(False)
         self.tree.header().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -209,7 +221,7 @@ class MainWindow(QMainWindow):
         for d in self.devices:
             running = bool(self.state) and self.state["device"] == d.id
             item = QTreeWidgetItem([d.name, devices.KINDS[d.kind], f"{d.width} × {d.height}", f"{d.dpi} dpi",
-                                    zoom_text(d.zoom), "Running" if running else ""])
+                                    zoom_text(d.zoom), "On" if d.multi_window else "Off", "Running" if running else ""])
             item.setIcon(0, icon(KIND_ICONS[d.kind]))
             item.setSizeHint(0, QSize(0, 44))
             item.setData(0, Qt.ItemDataRole.UserRole, d.id)
@@ -217,7 +229,7 @@ class MainWindow(QMainWindow):
                 font = item.font(0)
                 font.setBold(True)
                 item.setFont(0, font)
-                item.setFont(5, font)
+                item.setFont(6, font)
             self.tree.addTopLevelItem(item)
             if select and d.id == select.id:
                 item.setSelected(True)
@@ -226,21 +238,27 @@ class MainWindow(QMainWindow):
     def update_actions(self):
         device = self.current()
         running = self.state is not None
-        self.launch_action.setEnabled(device is not None and not running)
+        is_current = running and device is not None and self.state["device"] == device.id
+        # Starting an app from the menu replaces the window of the device, so there has to be a way back
+        self.launch_action.setText("Show" if is_current else "Launch")
+        self.launch_action.setEnabled(device is not None and (is_current or not running))
+        self.window_action.setEnabled(device is not None)
+        self.window_action.setChecked(device is not None and device.multi_window)
         self.stop_action.setEnabled(running)
         self.install_action.setEnabled(running)
         self.edit_action.setEnabled(device is not None)
         self.copy_action.setEnabled(device is not None)
-        self.delete_action.setEnabled(device is not None and not (running and self.state["device"] == device.id))
+        self.delete_action.setEnabled(device is not None and not is_current)
 
     def store(self, updated, select=None):
         try:
             devices.save(updated)
         except OSError as e:
             QMessageBox.critical(self, "Saving failed", str(e))
-            return
+            return False
         self.devices = updated
         self.refresh(select)
+        return True
 
     def create(self):
         dialog = DeviceDialog(self)
@@ -250,9 +268,29 @@ class MainWindow(QMainWindow):
     def edit(self):
         dialog = DeviceDialog(self, self.current())
         if dialog.exec():
-            self.store([dialog.device if d.id == dialog.device.id else d for d in self.devices], dialog.device)
-            if self.state and self.state["device"] == dialog.device.id:
-                self.statusBar().showMessage("Changes apply the next time the device is launched", 6000)
+            self.replace(dialog.device)
+
+    def toggle_window_mode(self):
+        device = copy.copy(self.current())
+        device.multi_window = not device.multi_window
+        self.replace(device)
+
+    def replace(self, device):
+        """Save a changed device, and offer to apply the changes if it is running"""
+        previous = devices.find(self.devices, device.id)
+        if not self.store([device if d.id == device.id else d for d in self.devices], device):
+            self.update_actions()
+            return
+        if not self.state or self.state["device"] != device.id or not self.state["pid"]:
+            return
+        if any(getattr(previous, key) != getattr(device, key) for key in ("width", "height", "dpi", "zoom", "multi_window")):
+            answer = QMessageBox.question(self, "Restart Android?", f"The changes to “{device.name}” apply after "
+                                          "Android restarts. Restart it now?\n\nUnsaved work in Android apps is lost.")
+            # Look again, it may have been stopped in the meantime
+            state = runner.running_device()
+            if answer == QMessageBox.StandardButton.Yes and state and state["pid"] and state["device"] == device.id:
+                os.kill(state["pid"], signal.SIGUSR1)
+                self.statusBar().showMessage(f"Restarting {device.name}…", 8000)
 
     def duplicate(self):
         device = copy.copy(self.current())
@@ -311,8 +349,19 @@ class MainWindow(QMainWindow):
             if not QProcess.startDetached(runner.WAYDROID, ["init", "--client"])[0]:
                 QMessageBox.critical(self, "Set Up Android", f"Could not start {runner.WAYDROID}. Is Waydroid installed?")
 
+    def show_device(self):
+        def finished(code, output):
+            if code:
+                QMessageBox.warning(self, "Show Device", output or "Could not show the device")
+        self.start_process(runner.WAYDROID, ["show-full-ui"], finished)
+
     def launch(self):
         device = self.current()
+        if self.state:
+            # Without a session, which is the case while it starts, this would start one of its own
+            if self.state["device"] == device.id and runner.session_active():
+                self.show_device()
+            return
         if not runner.is_initialized():
             self.offer_setup()
             return

@@ -7,7 +7,7 @@ import sys
 
 from . import devices, runner
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 def available_size():

@@ -12,6 +12,11 @@ that from the outside, without touching the Android images:
    so that Android renders at exactly the resolution of the virtual device;
  * sets the window title and icon.
 
+Apps that are started from the desktop's menu get a window of their own from
+hwcomposer. These keep their title and icon. In multi-window mode they also stay
+without a title bar: Android draws one, and the window itself is a transparent
+area as large as the Android screen, in which the app moves around.
+
 Everything else, including the file descriptors of the GPU buffers, is passed
 through unmodified, so there is no additional copy or composition step.
 
@@ -37,6 +42,7 @@ DISPLAY_ID = 1
 DECORATION = "zxdg_decoration_manager_v1"
 FRACTIONAL = "wp_fractional_scale_manager_v1"
 DECORATION_SERVER_SIDE = 2
+MAIN_WINDOW = "Waydroid"  # The app id of the window with the whole Android screen
 
 
 def message(obj, opcode, payload=b""):
@@ -60,12 +66,13 @@ def read_string(payload, offset):
 
 
 class WindowSpec:
-    def __init__(self, width, height, scale, title, app_id):
+    def __init__(self, width, height, scale, title, app_id, decorate_apps=True):
         self.width = width
         self.height = height
         self.scale = scale  # in 1/120th
         self.title = title
         self.app_id = app_id
+        self.decorate_apps = decorate_apps
 
 
 class Peer:
@@ -113,6 +120,8 @@ class Connection:
         self.own_objects = set()
         self.decoration_manager = None
         self.decorations = {}  # xdg_toplevel id -> decoration id
+        self.titles = {}       # xdg_toplevel id -> title, until the app id is known
+        self.main_windows = set()
 
     # Both return True if the message is to be passed on
 
@@ -146,7 +155,10 @@ class Connection:
                 new_id, = struct.unpack("=I", payload)
                 self.objects[new_id] = "xdg_toplevel"
                 send(message(obj, opcode, payload))
-                self.setup_toplevel(new_id)
+                size = u32(self.spec.width, self.spec.height)
+                send(message(new_id, 7, size))  # set_max_size
+                send(message(new_id, 8, size))  # set_min_size
+                self.titles[new_id] = None
                 return False
             if opcode == 3:  # set_window_geometry
                 _x, _y, width, height = struct.unpack("=iiii", payload)
@@ -158,12 +170,18 @@ class Connection:
                 decoration = self.decorations.pop(obj, None)
                 if decoration:
                     send(message(decoration, 0))
+                self.titles.pop(obj, None)
+                self.main_windows.discard(obj)
             elif opcode == 2:  # set_title
-                send(message(obj, opcode, string(self.spec.title)))
-                return False
+                if obj in self.titles:
+                    self.titles[obj] = payload
+                    return False
+                return obj not in self.main_windows
             elif opcode == 3:  # set_app_id
-                send(message(obj, opcode, string(self.spec.app_id)))
-                return False
+                if obj in self.titles:
+                    self.setup_toplevel(obj, payload)
+                    return False
+                return obj not in self.main_windows
             elif opcode in (9, 10):  # set_maximized, unset_maximized
                 return False
         return True
@@ -193,7 +211,7 @@ class Connection:
             if opcode == 0:  # configure
                 self.client.out += message(obj, opcode, u32(self.spec.width, self.spec.height) + payload[8:])
                 return False
-            if opcode == 1 and self.on_close:  # close
+            if opcode == 1 and self.on_close and obj in self.main_windows:  # close
                 self.on_close()
                 return False
         return True
@@ -212,11 +230,20 @@ class Connection:
             return False
         return True
 
-    def setup_toplevel(self, toplevel):
-        size = u32(self.spec.width, self.spec.height)
-        self.server.out += message(toplevel, 7, size)  # set_max_size
-        self.server.out += message(toplevel, 8, size)  # set_min_size
+    def setup_toplevel(self, toplevel, app_id):
+        """Called with the first set_app_id, which hwcomposer sends before it shows the window"""
+        title = self.titles.pop(toplevel)
+        is_main = read_string(app_id, 0)[0] == MAIN_WINDOW
+        if is_main:
+            self.main_windows.add(toplevel)
+            title, app_id = string(self.spec.title), string(self.spec.app_id)
+        if title is not None:
+            self.server.out += message(toplevel, 2, title)
+        self.server.out += message(toplevel, 3, app_id)
+        if is_main or self.spec.decorate_apps:
+            self.decorate(toplevel)
 
+    def decorate(self, toplevel):
         if DECORATION not in self.globals:
             logging.warning("The compositor does not support server-side decorations, there will be no title bar")
             return

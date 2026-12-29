@@ -32,6 +32,8 @@ Android Studio does:
   and closes like any other. Closing it shuts Android down.
 * **Full resolution in a small window**: a 1080 × 2400 phone fits on a laptop
   screen. Android still renders every pixel, only the window is scaled.
+* **Window mode**: switch it on for a device to have apps open in windows that you
+  can move and resize, instead of full screen.
 
 It needs a Plasma **Wayland** session, version 5.27 or later. All devices share
 the same apps and data, and one runs at a time.
@@ -58,11 +60,26 @@ Android on the first start. There is also a command line:
     waydroid-kde run "Pixel 9"
     waydroid-kde stop
 
+### Window mode
+
+The *Window Mode* button turns Waydroid's multi-window mode on or off for the
+selected device. It suits tablet and desktop devices best. When it is on:
+
+* Inside the window of the device, apps open as windows on the Android desktop.
+* Apps that you start from the application menu of KDE get their own window on your
+  desktop, with a title bar drawn by Android. They can move within an area as large
+  as the device. Press *Show* in the device manager to get back to the whole screen.
+
+Android has to restart to change the mode. The device manager offers to do so, and
+the first launch after a change starts Android twice.
+
 ### Good to know
 
 * A resolution set earlier with `waydroid prop set persist.waydroid.width` (or
-  `height`) conflicts with that of the device, so it is cleared on launch.
-* To change the resolution or zoom of a running device, edit it and launch it again.
+  `height`) conflicts with that of the device, so it is cleared on launch. Likewise
+  the *Window Mode* of the device replaces `persist.waydroid.multi_windows`.
+* Closing the window of the device shuts Android down, closing that of a single app
+  does not.
 * The log is in `~/.local/state/waydroid-kde/waydroid-kde.log`.
 
 `waydroid-kde` places a small Wayland proxy between Waydroid and KWin, which

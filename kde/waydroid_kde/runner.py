@@ -17,6 +17,7 @@ WAYDROID = os.environ.get("WAYDROID_BIN", "waydroid")
 WAYDROID_CONFIG = "/var/lib/waydroid/waydroid.cfg"
 # These take precedence over the size of the window
 SIZE_PROPS = ["persist.waydroid.width", "persist.waydroid.height"]
+MULTI_WINDOW_PROP = "persist.waydroid.multi_windows"
 
 
 class RunnerError(RuntimeError):
@@ -98,14 +99,19 @@ def stop_session(timeout=30):
 
 class Runner:
     def __init__(self, device, available):
-        self.device = device
-        zoom = devices.zoom_for(device, available)
-        width, height, scale = devices.window_size(device.width, device.height, zoom)
-        logging.info("%s: %dx%d at %d dpi, in a %dx%d window", device.name,
-                     device.width, device.height, device.dpi, width, height)
-        self.spec = WindowSpec(width, height, scale, f"{device.name} — Waydroid", APP_ID)
+        self.available = available
+        self.use_device(device)
         self.quit = threading.Event()
-        self.wrong_size = threading.Event()
+        self.reload = threading.Event()
+
+    def use_device(self, device):
+        self.device = device
+        zoom = devices.zoom_for(device, self.available)
+        width, height, scale = devices.window_size(device.width, device.height, zoom)
+        logging.info("%s: %dx%d at %d dpi, in a %dx%d window, multi-window mode %s", device.name,
+                     device.width, device.height, device.dpi, width, height, "on" if device.multi_window else "off")
+        self.spec = WindowSpec(width, height, scale, f"{device.name} — Waydroid", APP_ID,
+                               decorate_apps=not device.multi_window)
 
     def lock(self):
         # Opened without truncating: the file may belong to a running instance
@@ -124,10 +130,8 @@ class Runner:
         self.state.flush()
 
     def on_wrong_size(self, width, height):
-        if not self.wrong_size.is_set():
-            logging.warning("Waydroid made its window %dx%d instead of %dx%d",
-                            width, height, self.spec.width, self.spec.height)
-            self.wrong_size.set()
+        logging.warning("Waydroid made its window %dx%d instead of %dx%d",
+                        width, height, self.spec.width, self.spec.height)
 
     def start_session(self, socket_name):
         env = dict(os.environ, WAYDROID_WAYLAND_DISPLAY=socket_name, WAYDROID_LCD_DENSITY=str(self.device.dpi))
@@ -136,34 +140,74 @@ class Runner:
         except OSError as e:
             raise RunnerError(f"Could not start Waydroid: {e}") from e
 
-    def wait(self, session, timeout=None):
-        """Wait for the session to end, or for a request to quit. True if it goes on after `timeout`."""
-        deadline = None if timeout is None else time.monotonic() + timeout
-        while deadline is None or time.monotonic() < deadline:
-            if self.quit.wait(0.3) or session.poll() is not None:
-                return False
-            if deadline is None and self.wrong_size.is_set():
-                return True
-        return True
+    def interrupted(self, session):
+        return self.quit.is_set() or self.reload.is_set() or session.poll() is not None
 
-    def reset_size_props(self, session):
-        """Clear a resolution set with "waydroid prop set". Returns whether to restart the session."""
-        for _ in range(90):
-            if waydroid("prop", "get", "sys.boot_completed") == "1":
-                break
-            if not self.wait(session, 2):
+    def prop(self, session, *args, timeout=60):
+        """Run "waydroid prop", which blocks while Android boots. Returns None if interrupted."""
+        process = subprocess.Popen([WAYDROID, "prop", *args], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                return process.communicate(timeout=0.2)[0].strip()
+            except subprocess.TimeoutExpired:
+                if self.interrupted(session) or time.monotonic() > deadline:
+                    process.kill()
+                    process.communicate()
+                    return None
+
+    def apply_props(self, session):
+        """
+        Make the persistent settings of Android match the device. Only possible
+        while it runs, but they take effect on the next start.
+        Returns whether there was anything to change.
+        """
+        deadline = time.monotonic() + 300
+        while self.prop(session, "get", "sys.boot_completed") != "1":
+            if self.interrupted(session):
                 return False
-        else:
-            logging.error("Android did not finish booting, cannot reset its resolution")
-            return False
-        found = False
+            if time.monotonic() > deadline:
+                logging.error("Android did not finish booting, cannot check its settings")
+                return False
+            self.quit.wait(1)
+
+        changed = False
         for prop in SIZE_PROPS:
-            value = waydroid("prop", "get", prop)
+            value = self.prop(session, "get", prop)
             if value:
                 logging.warning("Clearing %s=%s, it conflicts with the resolution of the device", prop, value)
-                waydroid("prop", "set", prop, "")
-                found = True
-        return found
+                self.prop(session, "set", prop, "")
+                changed = True
+        value = self.prop(session, "get", MULTI_WINDOW_PROP)
+        wanted = "true" if self.device.multi_window else "false"
+        if value is not None and value != wanted and (value or self.device.multi_window):
+            logging.info("Turning multi-window mode %s", "on" if self.device.multi_window else "off")
+            self.prop(session, "set", MULTI_WINDOW_PROP, wanted)
+            changed = True
+        return changed and not self.interrupted(session)
+
+    def supervise(self, session, may_restart):
+        """Watch over a session until it ends or has to. Returns whether to start another one."""
+        if self.apply_props(session):
+            if may_restart:
+                logging.info("Restarting Android to apply its settings")
+                return True
+            logging.error("Android does not keep its settings")
+        while not self.interrupted(session):
+            self.quit.wait(0.3)
+        if self.quit.is_set() or not self.reload.is_set():
+            return False
+
+        self.reload.clear()
+        device = devices.find(devices.load(), self.device.id)
+        if device:
+            self.use_device(device)
+            if session.poll() is None:
+                # Now, as doing it after the restart would take another one
+                self.apply_props(session)
+        logging.info("Restarting Android")
+        return True
 
     def end_session(self, session):
         try:
@@ -182,32 +226,33 @@ class Runner:
         if not is_initialized():
             raise RunnerError("Waydroid is not set up yet, run: waydroid init --client")
         upstream = upstream_socket()
+        # Through a thread, as the handler may interrupt a wait() that holds the lock of the event
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, lambda *_: threading.Thread(target=self.quit.set).start())
+        signal.signal(signal.SIGUSR1, lambda *_: threading.Thread(target=self.reload.set).start())
         self.lock()
         if session_active():
             if not replace:
                 raise RunnerError("A Waydroid session is already running. Stop it, or use --replace.")
             stop_session()
 
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            signal.signal(sig, lambda *_: self.quit.set())
-
         socket_name = "waydroid-kde-0"
         proxy = Proxy(runtime_path(socket_name), upstream, self.spec, self.quit.set, self.on_wrong_size)
         proxy.start()
         try:
-            session = self.start_session(socket_name)
-            if self.wait(session) and self.reset_size_props(session):
-                logging.info("Restarting Waydroid with the right resolution")
-                self.end_session(session)
-                if not self.quit.is_set():
-                    session = self.start_session(socket_name)
-            while session.poll() is None and not self.quit.wait(0.3):
-                pass
-            requested = self.quit.is_set()
-            if session.poll() is None:
-                self.end_session(session)
+            may_restart = True
+            again = True
+            while again and not self.quit.is_set():
+                proxy.spec = self.spec
+                session = self.start_session(socket_name)
+                device = self.device
+                again = self.supervise(session, may_restart)
+                # Do not restart over and over for settings that do not stick
+                may_restart = self.device is not device
+                if session.poll() is None:
+                    self.end_session(session)
         finally:
             proxy.stop()
             self.state.truncate(0)
-        if not requested and not proxy.had_connection:
+        if not self.quit.is_set() and not proxy.had_connection:
             raise RunnerError("Waydroid stopped before showing a window. Is the waydroid-container service running?")

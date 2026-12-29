@@ -43,6 +43,7 @@ class Device:
     height: int = 2400
     dpi: int = 420
     zoom: int = FIT
+    multi_window: bool = False
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
     def validate(self):
@@ -57,6 +58,7 @@ class Device:
         self.zoom = int(self.zoom)
         if self.zoom != FIT and not 10 <= self.zoom <= 400:
             raise ValueError("zoom must be between 10 and 400 percent")
+        self.multi_window = bool(self.multi_window)
         if self.kind not in KINDS:
             self.kind = "phone"
         return self
