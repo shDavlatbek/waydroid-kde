@@ -30,6 +30,8 @@ Android Studio does:
   TV) or enter any resolution and density.
 * **A real title bar**: KWin draws its usual one, so the window moves, minimizes
   and closes like any other. Closing it shuts Android down.
+* **Buttons next to the screen**: power, volume, mute, rotate, screenshot, back, home
+  and notifications.
 * **Full resolution in a small window**: a 1080 × 2400 phone fits on a laptop
   screen. Android still renders every pixel, only the window is scaled.
 * **Window mode**: switch it on for a device to have apps open in windows that you
@@ -60,6 +62,19 @@ Android on the first start. There is also a command line:
     waydroid-kde run "Pixel 9"
     waydroid-kde stop
 
+### Buttons
+
+They work like the ones of a phone: hold a volume button to keep changing it, or the
+power button for the power menu.
+
+* *Rotate* switches between portrait and landscape. Android restarts for that if the
+  window would not fit the screen otherwise, or if the image is older than September 2026.
+* *Screenshot* saves to `Pictures/Screenshots` inside of Android.
+* Android has the button for recent apps in its own navigation bar, as Waydroid does
+  not let that key through.
+
+To hide the buttons, edit the device.
+
 ### Window mode
 
 The *Window Mode* button turns Waydroid's multi-window mode on or off for the
@@ -83,8 +98,8 @@ the first launch after a change starts Android twice.
 * The log is in `~/.local/state/waydroid-kde/waydroid-kde.log`.
 
 `waydroid-kde` places a small Wayland proxy between Waydroid and KWin, which
-requests the title bar and controls the window's size and scale. GPU buffers are
-passed through as they are, and the Android images are not modified. See
+requests the title bar, adds the buttons, and controls the window's size and scale. GPU
+buffers are passed through as they are, and the Android images are not modified. See
 [proxy.py](kde/waydroid_kde/proxy.py).
 
 ## Install

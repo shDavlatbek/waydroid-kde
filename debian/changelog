@@ -1,3 +1,10 @@
+waydroid (1.6.3+kde3) bullseye; urgency=medium
+
+  * waydroid-kde: Add buttons next to the screen for power, volume, mute,
+    rotate, screenshot, back, home and notifications
+
+ -- shDavlatbek <shDavlatbek@users.noreply.github.com>  Tue, 29 Dec 2026 12:40:00 +0000
+
 waydroid (1.6.3+kde2) bullseye; urgency=medium
 
   * waydroid-kde: Add a switch for multi-window mode to devices

@@ -8,6 +8,7 @@ import signal
 import subprocess
 import threading
 import time
+from dataclasses import replace
 
 from . import devices
 from .proxy import Proxy, WindowSpec
@@ -18,6 +19,7 @@ WAYDROID_CONFIG = "/var/lib/waydroid/waydroid.cfg"
 # These take precedence over the size of the window
 SIZE_PROPS = ["persist.waydroid.width", "persist.waydroid.height"]
 MULTI_WINDOW_PROP = "persist.waydroid.multi_windows"
+RESIZE_TIMEOUT = 3  # seconds
 
 
 class RunnerError(RuntimeError):
@@ -98,20 +100,48 @@ def stop_session(timeout=30):
 
 
 class Runner:
-    def __init__(self, device, available):
+    def __init__(self, device, available, panel=None):
+        """`available` is the space for windows, and `panel` what to show next to the screen if the device wants it"""
         self.available = available
+        self.panel = panel
+        self.rotated = False
+        self.resize_deadline = None
         self.use_device(device)
         self.quit = threading.Event()
         self.reload = threading.Event()
 
+    def orient(self, device):
+        """Returns the device the way it is turned at the moment, and the zoom for that"""
+        if self.rotated:
+            device = replace(device, width=device.height, height=device.width)
+        width, height = self.available
+        if self.panel and device.side_buttons:
+            width -= self.panel.width
+        return device, devices.zoom_for(device, (width, height))
+
     def use_device(self, device):
         self.device = device
-        zoom = devices.zoom_for(device, self.available)
-        width, height, scale = devices.window_size(device.width, device.height, zoom)
+        shown, zoom = self.orient(device)
+        width, height, scale = devices.window_size(shown.width, shown.height, zoom)
         logging.info("%s: %dx%d at %d dpi, in a %dx%d window, multi-window mode %s", device.name,
-                     device.width, device.height, device.dpi, width, height, "on" if device.multi_window else "off")
+                     shown.width, shown.height, device.dpi, width, height, "on" if device.multi_window else "off")
         self.spec = WindowSpec(width, height, scale, f"{device.name} — Waydroid", APP_ID,
-                               decorate_apps=not device.multi_window)
+                               decorate_apps=not device.multi_window,
+                               panel=self.panel if device.side_buttons else None)
+
+    def rotate(self):
+        """
+        Called from the thread of the proxy. Returns the new window, or None if
+        it needs a smaller scale to fit the screen, which takes a restart.
+        """
+        self.rotated = not self.rotated
+        _shown, zoom = self.orient(self.device)
+        if zoom < 0.95 * 120 / self.spec.scale:
+            self.reload.set()
+            return None
+        self.spec = replace(self.spec, width=self.spec.height, height=self.spec.width)
+        self.resize_deadline = time.monotonic() + RESIZE_TIMEOUT
+        return self.spec
 
     def lock(self):
         # Opened without truncating: the file may belong to a running instance
@@ -129,9 +159,12 @@ class Runner:
         json.dump({"pid": os.getpid(), "device": self.device.id}, self.state)
         self.state.flush()
 
-    def on_wrong_size(self, width, height):
-        logging.warning("Waydroid made its window %dx%d instead of %dx%d",
-                        width, height, self.spec.width, self.spec.height)
+    def on_size(self, width, height):
+        if (width, height) == (self.spec.width, self.spec.height):
+            self.resize_deadline = None
+        else:
+            logging.warning("Waydroid made its window %dx%d instead of %dx%d",
+                            width, height, self.spec.width, self.spec.height)
 
     def start_session(self, socket_name):
         env = dict(os.environ, WAYDROID_WAYLAND_DISPLAY=socket_name, WAYDROID_LCD_DENSITY=str(self.device.dpi))
@@ -195,7 +228,11 @@ class Runner:
                 return True
             logging.error("Android does not keep its settings")
         while not self.interrupted(session):
+            if self.resize_deadline and time.monotonic() > self.resize_deadline:
+                logging.info("This version of Android cannot change its size while it runs")
+                self.reload.set()
             self.quit.wait(0.3)
+        self.resize_deadline = None
         if self.quit.is_set() or not self.reload.is_set():
             return False
 
@@ -237,7 +274,7 @@ class Runner:
             stop_session()
 
         socket_name = "waydroid-kde-0"
-        proxy = Proxy(runtime_path(socket_name), upstream, self.spec, self.quit.set, self.on_wrong_size)
+        proxy = Proxy(runtime_path(socket_name), upstream, self.spec, self.quit.set, self.on_size, self.rotate)
         proxy.start()
         try:
             may_restart = True

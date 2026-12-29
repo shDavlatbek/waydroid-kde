@@ -7,16 +7,20 @@ import sys
 
 from . import devices, runner
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 
-def available_size():
-    """Space for the contents of a window: the screen without panels and title bar"""
-    from PyQt6.QtGui import QGuiApplication
+def desktop():
+    """Space for the contents of a window, which is the screen without taskbar and title bar, and the theme's colors"""
+    from PyQt6.QtGui import QGuiApplication, QPalette
+
+    from .panel import Panel
     app = QGuiApplication(sys.argv[:1])
     size = app.primaryScreen().availableGeometry().size()
-    # Wayland does not tell clients about panels, so leave room for a regular one
-    return size.width() - 40, size.height() - 110
+    colors = [app.palette().color(role).rgb() for role in (
+        QPalette.ColorRole.Window, QPalette.ColorRole.WindowText, QPalette.ColorRole.Highlight)]
+    # Wayland does not tell clients about the taskbar, so leave room for a regular one
+    return (size.width() - 40, size.height() - 110), Panel(*colors)
 
 
 def run(args):
@@ -28,7 +32,7 @@ def run(args):
     if not device:
         raise runner.RunnerError(f'There is no device "{args.device}"')
     runner.upstream_socket()  # Qt would abort without a display
-    runner.Runner(device, available_size()).run(replace=args.replace)
+    runner.Runner(device, *desktop()).run(replace=args.replace)
 
 
 def stop():

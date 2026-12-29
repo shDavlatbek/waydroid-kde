@@ -52,6 +52,8 @@ class DeviceDialog(QDialog):
         self.zoom.setToolTip("Size of the window. Android always renders at the full resolution.")
         self.multi_window = QCheckBox("Open apps in windows")
         self.multi_window.setToolTip(WINDOW_MODE_HELP)
+        self.side_buttons = QCheckBox("Show next to the screen")
+        self.side_buttons.setToolTip("Power, volume, rotate, screenshot, back, home and notifications")
         rotate = QPushButton(icon("object-rotate-right"), "Rotate")
         rotate.setToolTip("Swap width and height")
         rotate.clicked.connect(self.rotate)
@@ -70,6 +72,7 @@ class DeviceDialog(QDialog):
         form.addRow("Density:", self.dpi)
         form.addRow("Window zoom:", self.zoom)
         form.addRow("Window mode:", self.multi_window)
+        form.addRow("Buttons:", self.side_buttons)
         form.addRow("", self.summary)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -103,6 +106,7 @@ class DeviceDialog(QDialog):
         self.dpi.setValue(device.dpi)
         self.zoom.setCurrentIndex(self.zoom.findData(device.zoom))
         self.multi_window.setChecked(device.multi_window)
+        self.side_buttons.setChecked(device.side_buttons)
 
     def apply_profile(self):
         name = self.profile.currentData()
@@ -111,6 +115,7 @@ class DeviceDialog(QDialog):
         device = devices.from_profile(name)
         device.zoom = self.zoom.currentData()
         device.multi_window = self.multi_window.isChecked()
+        device.side_buttons = self.side_buttons.isChecked()
         index = self.profile.currentIndex()
         self.show_device(device)
         self.profile.setCurrentIndex(index)
@@ -138,6 +143,7 @@ class DeviceDialog(QDialog):
         self.device.dpi = self.dpi.value()
         self.device.zoom = self.zoom.currentData()
         self.device.multi_window = self.multi_window.isChecked()
+        self.device.side_buttons = self.side_buttons.isChecked()
         try:
             self.device.validate()
         except ValueError as e:
@@ -283,7 +289,8 @@ class MainWindow(QMainWindow):
             return
         if not self.state or self.state["device"] != device.id or not self.state["pid"]:
             return
-        if any(getattr(previous, key) != getattr(device, key) for key in ("width", "height", "dpi", "zoom", "multi_window")):
+        keys = "width", "height", "dpi", "zoom", "multi_window", "side_buttons"
+        if any(getattr(previous, key) != getattr(device, key) for key in keys):
             answer = QMessageBox.question(self, "Restart Android?", f"The changes to “{device.name}” apply after "
                                           "Android restarts. Restart it now?\n\nUnsaved work in Android apps is lost.")
             # Look again, it may have been stopped in the meantime
