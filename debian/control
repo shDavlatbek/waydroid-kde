@@ -27,3 +27,15 @@ Recommends: ca-certificates,
 Description: Android™ application support
  waydroid allows running a separate Android™ environment
  confined to a LXC container.
+
+Package: waydroid-kde
+Architecture: all
+Depends: ${misc:Depends},
+         ${python3:Depends},
+         waydroid (= ${binary:Version}),
+         python3-pyqt6,
+         python3-dbus,
+         qt6-wayland
+Description: Android virtual device manager for KDE Plasma
+ Runs Waydroid in a window with a regular KDE title bar, at the resolution
+ and density of a virtual device of your choice.

@@ -62,7 +62,8 @@ session_defaults = {
     "pid": str(os.getpid()),
     "xdg_data_home": str(os.environ.get('XDG_DATA_HOME', os.path.expanduser("~") + "/.local/share")),
     "xdg_runtime_dir": str(os.environ.get('XDG_RUNTIME_DIR')),
-    "wayland_display": str(os.environ.get('WAYLAND_DISPLAY')),
+    # WAYDROID_WAYLAND_DISPLAY shows Android on another display than the one of the desktop session
+    "wayland_display": str(os.environ.get('WAYDROID_WAYLAND_DISPLAY') or os.environ.get('WAYLAND_DISPLAY')),
     "pulse_runtime_path": str(os.environ.get('PULSE_RUNTIME_PATH')),
     "state": "STOPPED",
     "lcd_density": "0",

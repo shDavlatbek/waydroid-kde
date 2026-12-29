@@ -1,3 +1,10 @@
+waydroid (1.6.3+kde1) bullseye; urgency=medium
+
+  * Add waydroid-kde, a virtual device manager for KDE Plasma
+  * session: Add WAYDROID_WAYLAND_DISPLAY and WAYDROID_LCD_DENSITY
+
+ -- shDavlatbek <shDavlatbek@users.noreply.github.com>  Tue, 29 Dec 2026 10:40:00 +0000
+
 waydroid (1.6.3) bullseye; urgency=medium
 
   * tools: Fix all occurrences of unused variable warning

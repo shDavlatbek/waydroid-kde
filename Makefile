@@ -3,9 +3,11 @@ PREFIX := /usr
 USE_SYSTEMD ?= 1
 USE_DBUS_ACTIVATION ?= 1
 USE_NFTABLES ?= 0
+WITH_KDE ?= 1
 
 SYSCONFDIR := /etc
 WAYDROID_DIR := $(PREFIX)/lib/waydroid
+KDE_DIR := $(PREFIX)/lib/waydroid-kde
 BIN_DIR := $(PREFIX)/bin
 APPS_DIR := $(PREFIX)/share/applications
 APPS_DIRECTORY_DIR := $(PREFIX)/share/desktop-directories
@@ -18,6 +20,7 @@ POLKIT_DIR := $(PREFIX)/share/polkit-1
 APPARMOR_DIR := $(SYSCONFDIR)/apparmor.d
 
 INSTALL_WAYDROID_DIR := $(DESTDIR)$(WAYDROID_DIR)
+INSTALL_KDE_DIR := $(DESTDIR)$(KDE_DIR)
 INSTALL_BIN_DIR := $(DESTDIR)$(BIN_DIR)
 INSTALL_APPS_DIR := $(DESTDIR)$(APPS_DIR)
 INSTALL_APPS_DIRECTORY_DIR := $(DESTDIR)$(APPS_DIRECTORY_DIR)
@@ -58,6 +61,18 @@ install:
 	if [ $(USE_NFTABLES) = 1 ]; then \
 		sed '/LXC_USE_NFT=/ s/false/true/' -i $(INSTALL_WAYDROID_DIR)/data/scripts/waydroid-net.sh; \
 	fi
+	if [ $(WITH_KDE) = 1 ]; then \
+		$(MAKE) install_kde; \
+	fi
+
+install_kde:
+	install -d $(INSTALL_KDE_DIR)/waydroid_kde $(INSTALL_BIN_DIR) $(INSTALL_APPS_DIR)
+	install -m 755 kde/waydroid-kde.py $(INSTALL_KDE_DIR)
+	install -m 644 kde/waydroid_kde/*.py $(INSTALL_KDE_DIR)/waydroid_kde
+	install -m 644 kde/waydroid-kde.desktop $(INSTALL_APPS_DIR)
+	ln -sf \
+		$$(realpath --relative-to=$(INSTALL_BIN_DIR) $(INSTALL_KDE_DIR)/waydroid-kde.py) \
+		$(INSTALL_BIN_DIR)/waydroid-kde
 
 install_apparmor:
 	install -d $(INSTALL_APPARMOR_DIR) $(INSTALL_APPARMOR_DIR)/lxc

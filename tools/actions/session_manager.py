@@ -70,7 +70,9 @@ def start(args, unlocked_cb=None, background=True):
     if not os.path.isdir(waydroid_data):
         os.makedirs(waydroid_data)
 
-    dpi = tools.helpers.props.host_get(args, "ro.sf.lcd_density")
+    dpi = os.getenv("WAYDROID_LCD_DENSITY", "")
+    if not dpi.isdecimal():
+        dpi = tools.helpers.props.host_get(args, "ro.sf.lcd_density")
     if dpi == "":
         dpi = os.getenv("GRID_UNIT_PX")
         if dpi is not None:

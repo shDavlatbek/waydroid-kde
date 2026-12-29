@@ -4,8 +4,12 @@
 	dh $@ --with=python3
 
 override_dh_auto_install:
-	dh_auto_install -- SYSD_DIR=/lib/systemd/system
+	dh_auto_install --destdir=debian/waydroid -- SYSD_DIR=/lib/systemd/system WITH_KDE=0
+	$(MAKE) install_kde DESTDIR=$(CURDIR)/debian/waydroid-kde
 	$(MAKE) install_apparmor DESTDIR=$(CURDIR)/debian/waydroid
-	dh_apparmor --profile-name=adbd
-	dh_apparmor --profile-name=android_app
-	dh_apparmor --profile-name=lxc\\/lxc-waydroid
+	dh_apparmor -pwaydroid --profile-name=adbd
+	dh_apparmor -pwaydroid --profile-name=android_app
+	dh_apparmor -pwaydroid --profile-name=lxc\\/lxc-waydroid
+
+override_dh_auto_test:
+	python3 -B -m unittest discover -s kde/tests

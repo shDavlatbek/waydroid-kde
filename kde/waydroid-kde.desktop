@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Waydroid Device Manager
+GenericName=Android Virtual Devices
+Comment=Run Android in a window with the resolution of your choice
+Exec=waydroid-kde
+Icon=waydroid
+Categories=Qt;KDE;Utility;
+Keywords=android;emulator;resolution;
+StartupNotify=true
+StartupWMClass=waydroid-kde
+Actions=stop;
+
+[Desktop Action stop]
+Name=Stop Android
+Exec=waydroid-kde stop
+Icon=media-playback-stop
